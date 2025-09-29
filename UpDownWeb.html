@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Offline Markdown Editor</title>
+    <style>
+        :root {
+            --primary: #3498db;
+            --secondary: #2c3e50;
+            --light: #ecf0f1;
+            --danger: #e74c3c;
+            --success: #2ecc71;
+        }
+        
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--light);
+            color: var(--secondary);
+            line-height: 1.6;
+        }
+        
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        
+        .tabs {
+            display: flex;
+            background-color: var(--secondary);
+            border-radius: 5px 5px 0 0;
+            overflow: hidden;
+        }
+        
+        .tab-btn {
+            flex: 1;
+            padding: 15px;
+            background: none;
+            border: none;
+            color: white;
+            font-size: 16px;
+            cursor: pointer;
+            transition: background 0.3s;
+        }
+        
+        .tab-btn:hover {
+            background-color: rgba(255, 255, 255, 0.1);
+        }
+        
+        .tab-btn.active {
+            background-color: var(--primary);
+            font-weight: bold;
+        }
+        
+        .tab-content {
+            display: none;
+            padding: 20px;
+            background-color: white;
+            border-radius: 0 0 5px 5px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+            min-height: 70vh;
+        }
+        
+        .tab-content.active {
+            display: block;
+        }
+        
+        textarea, #preview {
+            width: 100%;
+            height: 60vh;
+            padding: 15px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-family: monospace;
+            font-size: 16px;
+        }
+        
+        #preview {
+            overflow: auto;
+            background-color: #fafafa;
+        }
+        
+        button {
+            padding: 10px 15px;
+            background-color: var(--primary);
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            margin: 10px 5px;
+            transition: background 0.3s;
+        }
+        
+        button:hover {
+            opacity: 0.9;
+        }
+        
+        button.danger {
+            background-color: var(--danger);
+        }
+        
+        button.success {
+            background-color: var(--success);
+        }
+        
+        .file-list {
+            list-style-type: none;
+        }
+        
+        .file-item {
+            padding: 10px;
+            border-bottom: 1px solid #eee;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        
+        .file-item:last-child {
+            border-bottom: none;
+        }
+        
+        .file-actions button {
+            padding: 5px 10px;
+            font-size: 14px;
+            margin: 0 2px;
+        }
+        
+        .hidden {
+            display: none;
+        }
+        
+        .notification {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            padding: 15px;
+            border-radius: 4px;
+            color: white;
+            opacity: 0;
+            transition: opacity 0.3s;
+            z-index: 1000;
+        }
+        
+        .notification.show {
+            opacity: 1;
+        }
+        
+        .notification.success {
+            background-color: var(--success);
+        }
+        
+        .notification.error {
+            background-color: var(--danger);
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="tabs">
+            <button class="tab-btn active" data-tab="editor">Editor</button>
+            <button class="tab-btn" data-tab="preview">Preview</button>
+            <button class="tab-btn" data-tab="files">Files</button>
+            <button class="tab-btn" data-tab="import-export">Import/Export</button>
+        </div>
+        
+        <div id="editor" class="tab-content active">
+            <textarea id="markdown-input" placeholder="Type your markdown here..."></textarea>
+            <div class="actions">
+                <button id="save-btn">Save</button>
+                <button id="new-btn">New</button>
+                <button id="load-btn">Load File</button>
+            </div>
+        </div>
+        
+        <div id="preview" class="tab-content">
+            <div id="preview-output"></div>
+        </div>
+        
+        <div id="files" class="tab-content">
+            <h2>Saved Files</h2>
+            <ul id="file-list" class="file-list"></ul>
+        </div>
+        
+        <div id="import-export" class="tab-content">
+            <h2>Import/Export</h2>
+            <div class="actions">
+                <button id="export-btn">Export All Files</button>
+                <input type="file" id="import-file" accept=".json" class="hidden">
+                <button id="import-btn">Import Files</button>
+            </div>
+        </div>
+    </div>
+    
+    <div id="notification" class="notification"></div>
+
+    <script>
+        // Database setup
+        const DB_NAME = 'markdownDB';
+        const STORE_NAME = 'markdownFiles';
+        let db;
+        
+        // Initialize IndexedDB
+        const initDB = () => {
+            return new Promise((resolve, reject) => {
+                const request = indexedDB.open(DB_NAME, 1);
+                
+                request.onupgradeneeded = (event) => {
+                    db = event.target.result;
+                    if (!db.objectStoreNames.contains(STORE_NAME)) {
+                        const store = db.createObjectStore(STORE_NAME, { keyPath: 'id', autoIncrement: true });
+                        store.createIndex('name', 'name', { unique: false });
+                    }
+                };
+                
+                request.onsuccess = (event) => {
+                    db = event.target.result;
+                    resolve(db);
+                };
+                
+                request.onerror = (event) => {
+                    reject('Database error: ' + event.target.error);
+                };
+            });
+        };
+        
+        // Save markdown to DB
+        const saveMarkdown = async (name, content) => {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction([STORE_NAME], 'readwrite');
+                const store = transaction.objectStore(STORE_NAME);
+                
+                const request = store.add({ 
+                    name: name || `Document-${Date.now()}`, 
+                    content, 
+                    createdAt: new Date() 
+                });
+                
+                request.onsuccess = () => {
+                    resolve(request.result);
+                    showNotification('Document saved successfully!', 'success');
+                };
+                
+                request.onerror = (event) => {
+                    reject('Save error: ' + event.target.error);
+                    showNotification('Error saving document', 'error');
+                };
+            });
+        };
+        
+        // Get all files from DB
+        const getAllFiles = async () => {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction([STORE_NAME], 'readonly');
+                const store = transaction.objectStore(STORE_NAME);
+                const request = store.getAll();
+                
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = (event) => reject('Get files error: ' + event.target.error);
+            });
+        };
+        
+        // Get file by ID
+        const getFileById = async (id) => {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction([STORE_NAME], 'readonly');
+                const store = transaction.objectStore(STORE_NAME);
+                const request = store.get(id);
+                
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = (event) => reject('Get file error: ' + event.target.error);
+            });
+        };
+        
+        // Delete file by ID
+        const deleteFile = async (id) => {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction([STORE_NAME], 'readwrite');
+                const store = transaction.objectStore(STORE_NAME);
+                const request = store.delete(id);
+                
+                request.onsuccess = () => {
+                    resolve();
+                    showNotification('Document deleted', 'success');
+                };
+                request.onerror = (event) => {
+                    reject('Delete error: ' + event.target.error);
+                    showNotification('Error deleting document', 'error');
+                };
+            });
+        };
+        
+        // Export all files
+        const exportFiles = async () => {
+            const files = await getAllFiles();
+            const dataStr = JSON.stringify(files);
+            const dataUri = 'data:application/json;charset=utf-8,'+ encodeURIComponent(dataStr);
+            
+            const exportFileDefaultName = 'markdown_files.json';
+            const linkElement = document.createElement('a');
+            linkElement.setAttribute('href', dataUri);
+            linkElement.setAttribute('download', exportFileDefaultName);
+            linkElement.click();
+            
+            showNotification('Files exported successfully', 'success');
+        };
+        
+        // Import files
+        const importFiles = (file) => {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                
+                reader.onload = async (event) => {
+                    try {
+                        const files = JSON.parse(event.target.result);
+                        const transaction = db.transaction([STORE_NAME], 'readwrite');
+                        const store = transaction.objectStore(STORE_NAME);
+                        
+                        // Clear existing data
+                        const clearRequest = store.clear();
+                        
+                        clearRequest.onsuccess = () => {
+                            // Add imported files
+                            files.forEach(file => {
+                                store.add(file);
+                            });
+                            
+                            transaction.oncomplete = () => {
+                                resolve();
+                                showNotification('Files imported successfully', 'success');
+                                renderFileList();
+                            };
+                        };
+                        
+                        transaction.onerror = (event) => {
+                            reject('Import error: ' + event.target.error);
+                            showNotification('Error importing files', 'error');
+                        };
+                    } catch (e) {
+                        reject('Invalid file format');
+                        showNotification('Invalid file format', 'error');
+                    }
+                };
+                
+                reader.readAsText(file);
+            });
+        };
+        
+        // Simple markdown parser (basic functionality)
+        const parseMarkdown = (text) => {
+            // Headers
+            text = text.replace(/^# (.*$)/gm, '<h1>$1</h1>');
+            text = text.replace(/^## (.*$)/gm, '<h2>$1</h2>');
+            text = text.replace(/^### (.*$)/gm, '<h3>$1</h3>');
+            
+            // Bold & Italic
+            text = text.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+            text = text.replace(/\*(.*?)\*/g, '<em>$1</em>');
+            
+            // Links
+            text = text.replace(/\[([^\[]+)\]\(([^\)]+)\)/g, '<a href="$2">$1</a>');
+            
+            // Lists
+            text = text.replace(/^\s*-\s(.*$)/gm, '<li>$1</li>');
+            text = text.replace(/(<li>.*<\/li>)/gs, '<ul>$1</ul>');
+            
+            // Paragraphs
+            text = text.replace(/^(?!<h[1-6]|<ul|<li)(.*)$/gm, '<p>$1</p>');
+            
+            return text;
+        };
+        
+        // UI Functions
+        const showNotification = (message, type) => {
+            const notification = document.getElementById('notification');
+            notification.textContent = message;
+            notification.className = `notification ${type} show`;
+            
+            setTimeout(() => {
+                notification.classList.remove('show');
+            }, 3000);
+        };
+        
+        const renderFileList = async () => {
+            const fileList = document.getElementById('file-list');
+            fileList.innerHTML = '';
+            
+            const files = await getAllFiles();
+            
+            if (files.length === 0) {
+                fileList.innerHTML = '<li class="file-item">No files found</li>';
+                return;
+            }
+            
+            files.forEach(file => {
+                const li = document.createElement('li');
+                li.className = 'file-item';
+                
+                const date = new Date(file.createdAt).toLocaleString();
+                
+                li.innerHTML = `
+                    <div class="file-info">
+                        <strong>${file.name}</strong>
+                        <div class="file-meta">Created: ${date}</div>
+                    </div>
+                    <div class="file-actions">
+                        <button class="preview-btn" data-id="${file.id}">Preview</button>
+                        <button class="download-btn" data-id="${file.id}">Download</button>
+                        <button class="delete-btn danger" data-id="${file.id}">Delete</button>
+                    </div>
+                `;
+                
+                fileList.appendChild(li);
+            });
+        };
+        
+        const downloadFile = (content, filename) => {
+            const blob = new Blob([content], { type: 'text/markdown' });
+            const url = URL.createObjectURL(blob);
+            
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename || `markdown-${Date.now()}.md`;
+            document.body.appendChild(a);
+            a.click();
+            
+            setTimeout(() => {
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+            }, 100);
+        };
+        
+        // Initialize app
+        document.addEventListener('DOMContentLoaded', async () => {
+            // Initialize DB
+            await initDB();
+            
+            // Tab switching
+            const tabBtns = document.querySelectorAll('.tab-btn');
+            tabBtns.forEach(btn => {
+                btn.addEventListener('click', () => {
+                    // Remove active class from all
+                    tabBtns.forEach(b => b.classList.remove('active'));
+                    document.querySelectorAll('.tab-content').forEach(tab => tab.classList.remove('active'));
+                    
+                    // Add active class to clicked tab
+                    btn.classList.add('active');
+                    document.getElementById(btn.dataset.tab).classList.add('active');
+                });
+            });
+            
+            // Preview functionality
+            const markdownInput = document.getElementById('markdown-input');
+            const previewArea = document.getElementById('preview');
+            
+            markdownInput.addEventListener('input', () => {
+                previewArea.innerHTML = parseMarkdown(markdownInput.value);
+            });
+            
+            // Save button
+            document.getElementById('save-btn').addEventListener('click', async () => {
+                const content = markdownInput.value.trim();
+                if (!content) {
+                    showNotification('Document is empty', 'error');
+                    return;
+                }
+                
+                const name = prompt('Enter document name:', `Document-${Date.now()}`);
+                if (name !== null) {
+                    await saveMarkdown(name, content);
+                    renderFileList();
+                }
+            });
+            
+            // New button
+            document.getElementById('new-btn').addEventListener('click', () => {
+                if (markdownInput.value && !confirm('Are you sure? Unsaved changes will be lost.')) return;
+                markdownInput.value = '';
+                previewArea.innerHTML = '';
+            });
+            
+            // File list actions
+            document.getElementById('file-list').addEventListener('click', async (e) => {
+                if (!e.target.dataset.id) return;
+                const id = parseInt(e.target.dataset.id);
+                
+                if (e.target.classList.contains('preview-btn')) {
+                    const file = await getFileById(id);
+                    markdownInput.value = file.content;
+                    previewArea.innerHTML = parseMarkdown(file.content);
+                    document.querySelector('.tab-btn[data-tab="editor"]').click();
+                }
+                else if (e.target.classList.contains('download-btn')) {
+                    const file = await getFileById(id);
+                    downloadFile(file.content, file.name + '.md');
+                }
+                else if (e.target.classList.contains('delete-btn')) {
+                    if (confirm('Delete this file permanently?')) {
+                        await deleteFile(id);
+                        renderFileList();
+                    }
+                }
+            });
+            
+            // Export button
+            document.getElementById('export-btn').addEventListener('click', exportFiles);
+            
+            // Import button
+            document.getElementById('import-btn').addEventListener('click', () => {
+                document.getElementById('import-file').click();
+            });
+            
+            document.getElementById('import-file').addEventListener('change', (e) => {
+                if (e.target.files.length > 0) {
+                    if (confirm('Import will overwrite current files. Continue?')) {
+                        importFiles(e.target.files[0]);
+                    }
+                }
+            });
+            
+            // Create notification element
+            const notification = document.createElement('div');
+            notification.id = 'notification';
+            document.body.appendChild(notification);
+            
+            // Initial render
+            renderFileList();
+        });
+    </script>
+</body>
+</html>
